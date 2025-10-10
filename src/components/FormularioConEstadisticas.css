@@ -71,6 +71,7 @@
   font-weight: 600;
   min-width: 3rem;
   text-align: right;
+  margin-left: 1rem; /* Ajusta el espacio según prefieras */
 }
 
 .estadisticas-divider {
