@@ -4,7 +4,7 @@ import react from '@astrojs/react';
 
 export default defineConfig({
   integrations: [react()],
-  output: 'server',
+  output: 'static',
   site: 'http://localhost:3000',
   base: '/',
 });
