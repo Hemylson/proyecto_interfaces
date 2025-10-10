@@ -1,37 +1,18 @@
 ---
-import FormularioFiesta from '../components/FormularioFiesta.jsx';
+import Layout from '../layouts/Layout.astro';
+import FormularioFiesta from '../components/FormularioFiesta';
 ---
 
-<!DOCTYPE html>
-<html lang="es">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Cotización de Fiestas</title>
-  </head>
-  <body class="bg-gray-100 min-h-screen">
-    <!-- Header -->
-    <header class="bg-blue-600 text-white shadow-lg">
-      <div class="container mx-auto px-4 py-6">
-        <h1 class="text-4xl font-bold text-center">
-          Sistema de Cotización de Fiestas
-        </h1>
-        <p class="text-center mt-2 text-blue-100">
-          Calcula el costo total de tu evento
-        </p>
-      </div>
-    </header>
+<Layout title="Sistema de Cotización de Fiestas">
+  <main>
+    <FormularioFiesta client:load />
+  </main>
+</Layout>
 
-    <!-- Main Content -->
-    <main class="container mx-auto py-8">
-      <FormularioFiesta client:load />
-    </main>
-
-    <!-- Footer -->
-    <footer class="bg-gray-800 text-white mt-12">
-      <div class="container mx-auto px-4 py-6 text-center">
-        <p>&copy; 2025 Sistema de Cotización. Todos los derechos reservados.</p>
-      </div>
-    </footer>
-  </body>
-</html>
+<style>
+  main {
+    width: 100%;
+    min-height: 100vh;
+    background-color: #f9fafb;
+  }
+</style>

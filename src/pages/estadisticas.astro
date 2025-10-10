@@ -1,0 +1,18 @@
+---
+import Layout from '../layouts/Layout.astro';
+import FormularioConEstadisticas from '../components/FormularioConEstadisticas';
+---
+
+<Layout title="Estadísticas de Fiestas">
+  <main>
+    <FormularioConEstadisticas client:load />
+  </main>
+</Layout>
+
+<style>
+  main {
+    width: 100%;
+    min-height: 100vh;
+    background-color: #f9fafb;
+  }
+</style>

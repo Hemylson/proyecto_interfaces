@@ -1,12 +1,89 @@
-// src/components/FormularioFiestaConUtils.jsx
 import { useState, useEffect } from 'react';
-import {
-  calcularMontoTotalFiesta,
-  validarDatosFiesta,
-  formatearMoneda,
-  PRECIOS_INVITADOS,
-  PRECIOS_HORAS
-} from '../utils/fiestaCalculator';
+import './FormularioFiesta.css';
+import { db } from '../firebase';
+import { collection, addDoc, deleteDoc, doc, onSnapshot } from "firebase/firestore";
+
+// Constants and utility functions
+const PRECIOS_INVITADOS = [
+  { min: 1, max: 10, precio: 10000 },
+  { min: 11, max: 30, precio: 9000 },
+  { min: 31, max: 50, precio: 8000 },
+  { min: 51, max: Infinity, precio: 7000 }
+];
+
+const PRECIOS_HORAS = [
+  { min: 1, max: 2, precio: 20000 },
+  { min: 3, max: 4, precio: 18000 },
+  { min: 5, max: 6, precio: 15000 },
+  { min: 7, max: 8, precio: 12000 }
+];
+
+const calcularMontoTotalFiesta = (numInvitados, numHoras) => {
+  if (!numInvitados || numInvitados < 1) {
+    throw new Error('El número de invitados debe ser mayor a 0');
+  }
+  if (!numHoras || numHoras < 1 || numHoras > 8) {
+    throw new Error('El número de horas debe estar entre 1 y 8');
+  }
+
+  const rangoInvitados = PRECIOS_INVITADOS.find(
+    r => numInvitados >= r.min && numInvitados <= r.max
+  );
+  const precioInvitado = rangoInvitados ? rangoInvitados.precio : PRECIOS_INVITADOS[PRECIOS_INVITADOS.length - 1].precio;
+
+  const rangoHoras = PRECIOS_HORAS.find(
+    r => numHoras >= r.min && numHoras <= r.max
+  );
+  const precioHora = rangoHoras ? rangoHoras.precio : PRECIOS_HORAS[PRECIOS_HORAS.length - 1].precio;
+
+  const subtotalInvitados = precioInvitado * numInvitados;
+  const subtotalHoras = precioHora * numHoras;
+
+  return {
+    invitados: {
+      cantidad: numInvitados,
+      precioUnitario: precioInvitado,
+      subtotal: subtotalInvitados
+    },
+    horas: {
+      cantidad: numHoras,
+      precioUnitario: precioHora,
+      subtotal: subtotalHoras
+    },
+    total: subtotalInvitados + subtotalHoras
+  };
+};
+
+const validarDatosFiesta = (numInvitados, numHoras) => {
+  const errores = [];
+
+  if (!numInvitados || numInvitados < 1) {
+    errores.push('El número de invitados debe ser mayor a 0');
+  }
+
+  if (!numHoras || numHoras < 1) {
+    errores.push('El número de horas debe ser mayor a 0');
+  }
+
+  if (numHoras > 8) {
+    errores.push('El número máximo de horas es 8');
+  }
+
+  return {
+    valido: errores.length === 0,
+    errores
+  };
+};
+
+const formatearMoneda = (monto) => {
+  if (typeof monto !== 'number' || isNaN(monto)) return '$0';
+  return new Intl.NumberFormat('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0
+  }).format(monto);
+};
 
 export default function FormularioFiestaConUtils() {
   const [formData, setFormData] = useState({
@@ -19,29 +96,37 @@ export default function FormularioFiestaConUtils() {
   const [fiestas, setFiestas] = useState([]);
   const [error, setError] = useState(null);
 
-  // Manejar cambios en los inputs
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData(prev => ({
       ...prev,
       [name]: value
     }));
-    setError(null); // Limpiar errores al cambiar
+    setError(null);
   };
 
-  // Calcular automáticamente cuando cambien invitados u horas
+  // Leer cotizaciones en tiempo real
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, "cotizaciones"), (snapshot) => {
+      setFiestas(
+        snapshot.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }))
+      );
+    });
+    return () => unsub();
+  }, []);
+
   useEffect(() => {
     const invitados = parseInt(formData.invitados);
     const horas = parseInt(formData.horas);
 
-    // Validar datos
-    const validacion = validarDatosFiesta(invitados, horas);
+    const validacion = validarDatosFiesta(invitados, horas) || { valido: false, errores: ['Error de validación'] };
 
     if (validacion.valido) {
       try {
-        // Usar la función de cálculo
         const calculo = calcularMontoTotalFiesta(invitados, horas);
-        
         setResultado({
           cedula: formData.cedula || 'N/A',
           ...calculo
@@ -53,25 +138,26 @@ export default function FormularioFiestaConUtils() {
       }
     } else {
       setResultado(null);
+      if (formData.invitados && formData.horas) {
+        setError(validacion.errores[0]);
+      }
     }
   }, [formData.invitados, formData.horas, formData.cedula]);
 
-  // Guardar la fiesta en el arreglo
-  const guardarFiesta = (e) => {
+  // Guardar cotización en Firestore
+  const guardarFiesta = async (e) => {
     e.preventDefault();
-    
+
     if (resultado && formData.cedula) {
       const nuevaFiesta = {
-        id: Date.now(),
         cedula: formData.cedula,
         invitados: resultado.invitados.cantidad,
         horas: resultado.horas.cantidad,
         total: resultado.total
       };
 
-      setFiestas(prev => [...prev, nuevaFiesta]);
+      await addDoc(collection(db, "cotizaciones"), nuevaFiesta);
 
-      // Limpiar el formulario
       setFormData({
         cedula: '',
         invitados: '',
@@ -79,237 +165,333 @@ export default function FormularioFiestaConUtils() {
       });
       setResultado(null);
       setError(null);
-
-      alert('¡Fiesta guardada exitosamente!');
-    } else {
-      alert('Por favor completa todos los campos correctamente');
     }
   };
 
-  // Eliminar una fiesta del arreglo
-  const eliminarFiesta = (id) => {
-    setFiestas(prev => prev.filter(fiesta => fiesta.id !== id));
+  // Eliminar cotización de Firestore
+  const eliminarFiesta = async (id) => {
+    await deleteDoc(doc(db, "cotizaciones", id));
   };
 
   return (
-    <div className="max-w-6xl mx-auto p-6">
-      <div className="grid lg:grid-cols-2 gap-8">
-        {/* Columna Izquierda: Formulario */}
-        <div>
-          <div className="bg-white shadow-lg rounded-lg p-8">
-            <h2 className="text-3xl font-bold text-gray-800 mb-6 text-center">
-              Cotización de Fiesta
-            </h2>
-            
-            <form onSubmit={guardarFiesta} className="space-y-6">
-              {/* Campo Cédula */}
-              <div>
-                <label htmlFor="cedula" className="block text-sm font-semibold text-gray-700 mb-2">
-                  Cédula del Cliente *
-                </label>
-                <input
-                  type="text"
-                  id="cedula"
-                  name="cedula"
-                  value={formData.cedula}
-                  onChange={handleChange}
-                  required
-                  pattern="[0-9]+"
-                  placeholder="Ej: 1234567890"
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
-                />
-              </div>
+    <div className="container">
+      <div className="content">
+        <div className="header">
+          <h1>Sistema de Cotización de Eventos</h1>
+          <p>Gestión profesional de presupuestos para eventos</p>
+        </div>
 
-              {/* Campo Número de Invitados */}
-              <div>
-                <label htmlFor="invitados" className="block text-sm font-semibold text-gray-700 mb-2">
-                  Número de Invitados *
-                </label>
-                <input
-                  type="number"
-                  id="invitados"
-                  name="invitados"
-                  value={formData.invitados}
-                  onChange={handleChange}
-                  required
-                  min="1"
-                  placeholder="Ej: 50"
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
-                />
+        <div className="grid-layout">
+          <div>
+            <div className="form-section">
+              <div className="section-header">
+                <h2>Nueva Cotización</h2>
               </div>
-
-              {/* Campo Horas */}
-              <div>
-                <label htmlFor="horas" className="block text-sm font-semibold text-gray-700 mb-2">
-                  Número de Horas (máximo 8) *
-                </label>
-                <input
-                  type="number"
-                  id="horas"
-                  name="horas"
-                  value={formData.horas}
-                  onChange={handleChange}
-                  required
-                  min="1"
-                  max="8"
-                  placeholder="Ej: 4"
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
-                />
-              </div>
-
-              {/* Mensajes de Error */}
-              {error && (
-                <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded">
-                  <p className="text-sm text-red-700">{error}</p>
+              
+              <form onSubmit={guardarFiesta} className="form-container">
+                <div className="form-group">
+                  <label htmlFor="cedula" className="form-label">
+                    Documento de Identidad
+                  </label>
+                  <input
+                    type="text"
+                    id="cedula"
+                    name="cedula"
+                    value={formData.cedula}
+                    onChange={handleChange}
+                    required
+                    pattern="[0-9]+"
+                    placeholder="Ingrese número de documento"
+                    className="form-input"
+                  />
                 </div>
-              )}
 
-              {/* Área de Resultados */}
-              {resultado && (
-                <div className="animate-fade-in">
-                  <div className="bg-gradient-to-r from-green-50 to-blue-50 border-l-4 border-green-500 p-4 rounded-lg">
-                    <h3 className="text-lg font-bold text-gray-800 mb-3">Vista Previa</h3>
+                {/* Campo Número de Invitados */}
+                <div className="form-group">
+                  <label 
+                    htmlFor="invitados" 
+                    className="form-label"
+                  >
+                    Número de Invitados
+                  </label>
+                  <input
+                    type="number"
+                    id="invitados"
+                    name="invitados"
+                    value={formData.invitados}
+                    onChange={handleChange}
+                    required
+                    min="1"
+                    placeholder="Cantidad de asistentes"
+                    className="form-input"
+                  />
+                </div>
+
+                {/* Campo Horas */}
+                <div className="form-group">
+                  <label 
+                    htmlFor="horas" 
+                    className="form-label"
+                  >
+                    Duración del Evento (horas)
+                  </label>
+                  <input
+                    type="number"
+                    id="horas"
+                    name="horas"
+                    value={formData.horas}
+                    onChange={handleChange}
+                    required
+                    min="1"
+                    max="8"
+                    placeholder="Máximo 8 horas"
+                    className="form-input"
+                  />
+                </div>
+
+                {/* Mensajes de Error */}
+                {error && (
+                  <div className="error-message">
+                    <p>{error}</p>
+                  </div>
+                )}
+
+                {/* Área de Resultados */}
+                {resultado && resultado.invitados && resultado.horas && (
+                  <div className="result-summary">
+                    <h3 className="result-title">
+                      Resumen de Cotización
+                    </h3>
                     
-                    <div className="space-y-2 text-sm text-gray-700">
-                      <p><span className="font-semibold">Costo por Invitado:</span> {formatearMoneda(resultado.invitados.precioUnitario)}</p>
-                      <p><span className="font-semibold">Costo por Hora:</span> {formatearMoneda(resultado.horas.precioUnitario)}</p>
-                      <p><span className="font-semibold">Subtotal Invitados:</span> {formatearMoneda(resultado.invitados.subtotal)}</p>
-                      <p><span className="font-semibold">Subtotal Horas:</span> {formatearMoneda(resultado.horas.subtotal)}</p>
+                    <div className="result-details">
+                      <div className="result-item">
+                        <span className="result-label">Costo por invitado:</span>
+                        <span className="result-value">
+                          {formatearMoneda(resultado.invitados.precioUnitario)}
+                        </span>
+                      </div>
+                      <div className="result-item">
+                        <span className="result-label">Costo por hora:</span>
+                        <span className="result-value">
+                          {formatearMoneda(resultado.horas.precioUnitario)}
+                        </span>
+                      </div>
+                      <div className="result-item">
+                        <span className="result-label">Subtotal invitados:</span>
+                        <span className="result-value">
+                          {formatearMoneda(resultado.invitados.subtotal)}
+                        </span>
+                      </div>
+                      <div className="result-item">
+                        <span className="result-label">Subtotal horas:</span>
+                        <span className="result-value">
+                          {formatearMoneda(resultado.horas.subtotal)}
+                        </span>
+                      </div>
                       
-                      <div className="pt-3 mt-3 border-t-2 border-gray-300">
-                        <p className="text-xl font-bold text-green-600">
-                          Total: {formatearMoneda(resultado.total)}
-                        </p>
+                      <div className="result-total">
+                        <span className="result-total-label">
+                          Total:
+                        </span>
+                        <span className="result-total-value">
+                          {formatearMoneda(resultado.total)}
+                        </span>
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* Botón Guardar */}
-              <button
-                type="submit"
-                className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-lg transition duration-200 transform hover:scale-105"
-              >
-                Guardar Fiesta
-              </button>
-            </form>
-          </div>
-
-          {/* Tablas de Referencia */}
-          <div className="mt-6 grid grid-cols-2 gap-4">
-            <div className="bg-white shadow-md rounded-lg p-4">
-              <h3 className="text-sm font-bold text-gray-800 mb-3">Tabla de Invitados</h3>
-              <table className="w-full text-xs">
-                <thead className="bg-gray-100">
-                  <tr>
-                    <th className="px-2 py-1 text-left">Rango</th>
-                    <th className="px-2 py-1 text-right">Precio</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {PRECIOS_INVITADOS.map((rango, index) => (
-                    <tr key={index}>
-                      <td className="px-2 py-1">
-                        {rango.min}-{rango.max === Infinity ? '+' : rango.max}
-                      </td>
-                      <td className="px-2 py-1 text-right">{formatearMoneda(rango.precio)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="bg-white shadow-md rounded-lg p-4">
-              <h3 className="text-sm font-bold text-gray-800 mb-3">Tabla de Horas</h3>
-              <table className="w-full text-xs">
-                <thead className="bg-gray-100">
-                  <tr>
-                    <th className="px-2 py-1 text-left">Horas</th>
-                    <th className="px-2 py-1 text-right">Precio</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {PRECIOS_HORAS.map((rango, index) => (
-                    <tr key={index}>
-                      <td className="px-2 py-1">{rango.min}-{rango.max}</td>
-                      <td className="px-2 py-1 text-right">{formatearMoneda(rango.precio)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                <button
+                  type="submit"
+                  disabled={!resultado || !formData.cedula}
+                  className="submit-button"
+                >
+                  ¡Registra tu cotización!
+                </button>
+              </form>
             </div>
           </div>
-        </div>
 
-        {/* Columna Derecha: Tabla de Fiestas Guardadas */}
-        <div>
-          <div className="bg-white shadow-lg rounded-lg p-8">
-            <h2 className="text-3xl font-bold text-gray-800 mb-6 text-center">
-              Fiestas Registradas
-            </h2>
-
-            {fiestas.length === 0 ? (
-              <div className="text-center py-12">
-                <p className="text-gray-500 text-lg">No hay fiestas registradas</p>
+          <div className="right-panel-horizontal">
+            <div className="saved-parties-section">
+              <div className="section-header">
+                <h2>Registro de Cotizaciones</h2>
               </div>
-            ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <table className="w-full">
+
+              {fiestas.length === 0 ? (
+                <div className="empty-state">
+                  <svg 
+                    className="empty-state-icon" 
+                    fill="none" 
+                    viewBox="0 0 24 24" 
+                    stroke="currentColor"
+                  >
+                    <path 
+                      strokeLinecap="round" 
+                      strokeLinejoin="round" 
+                      strokeWidth={1.5} 
+                      d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" 
+                    />
+                  </svg>
+                  <p className="empty-state-text">No hay cotizaciones registradas</p>
+                  <p className="empty-state-subtext">
+                    Complete el formulario para crear una nueva cotización
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="table-responsive">
+                    <table className="saved-parties-table">
+                      <thead>
+                        <tr className="table-header">
+                          <th className="table-header-item">
+                            Documento
+                          </th>
+                          <th className="table-header-item">
+                            Invitados
+                          </th>
+                          <th className="table-header-item">
+                            Horas
+                          </th>
+                          <th className="table-header-item">
+                            Monto Total
+                          </th>
+                          <th className="table-header-item">
+                            Acción
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="table-body">
+                        {fiestas.map((fiesta) => (
+                          <tr 
+                            key={fiesta.id} 
+                            className="table-row"
+                          >
+                            <td className="table-data">
+                              {fiesta.cedula}
+                            </td>
+                            <td className="table-data text-center">
+                              {fiesta.invitados}
+                            </td>
+                            <td className="table-data text-center">
+                              {fiesta.horas}
+                            </td>
+                            <td className="table-data text-right font-semibold">
+                              {formatearMoneda(fiesta.total)}
+                            </td>
+                            <td className="table-data text-center">
+                              <button
+                                onClick={() => eliminarFiesta(fiesta.id)}
+                                className="delete-button"
+                                title="Eliminar cotización"
+                              >
+                                <svg 
+                                  className="delete-icon" 
+                                  fill="none" 
+                                  viewBox="0 0 24 24" 
+                                  stroke="currentColor"
+                                >
+                                  <path 
+                                    strokeLinecap="round" 
+                                    strokeLinejoin="round" 
+                                    strokeWidth={2} 
+                                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" 
+                                  />
+                                </svg>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="table-footer">
+                    <div className="total-general">
+                      <span className="total-label">
+                        Total General:
+                      </span>
+                      <span className="total-value">
+                        {formatearMoneda(fiestas.reduce((sum, f) => sum + f.total, 0))}
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="reference-tables">
+              <div className="table-section">
+                <div className="table-header">
+                  <h3 className="table-title">
+                    Tarifas por Invitado
+                  </h3>
+                </div>
+                <div className="table-content">
+                  <table className="reference-table">
                     <thead>
-                      <tr className="bg-gray-100 border-b-2 border-gray-300">
-                        <th className="px-4 py-3 text-left text-sm font-bold">Cédula</th>
-                        <th className="px-4 py-3 text-center text-sm font-bold">Invitados</th>
-                        <th className="px-4 py-3 text-center text-sm font-bold">Horas</th>
-                        <th className="px-4 py-3 text-right text-sm font-bold">Monto Total</th>
-                        <th className="px-4 py-3 text-center text-sm font-bold">Acción</th>
+                      <tr className="table-row">
+                        <th className="table-header-item">
+                          Rango
+                        </th>
+                        <th className="table-header-item">
+                          Tarifa
+                        </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-200">
-                      {fiestas.map((fiesta) => (
-                        <tr key={fiesta.id} className="hover:bg-gray-50">
-                          <td className="px-4 py-3 text-sm">{fiesta.cedula}</td>
-                          <td className="px-4 py-3 text-sm text-center">{fiesta.invitados}</td>
-                          <td className="px-4 py-3 text-sm text-center">{fiesta.horas}</td>
-                          <td className="px-4 py-3 text-sm font-semibold text-green-600 text-right">
-                            {formatearMoneda(fiesta.total)}
+                    <tbody>
+                      {PRECIOS_INVITADOS.map((rango, index) => (
+                        <tr key={index} className="table-row">
+                          <td className="table-data">
+                            {rango.min}-{rango.max === Infinity ? '+' : rango.max}
                           </td>
-                          <td className="px-4 py-3 text-center">
-                            <button
-                              onClick={() => eliminarFiesta(fiesta.id)}
-                              className="text-red-600 hover:text-red-800"
-                            >
-                              🗑️
-                            </button>
+                          <td className="table-data">
+                            {formatearMoneda(rango.precio)}
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+              </div>
 
-                <div className="mt-6 bg-blue-50 border-t-4 border-blue-500 p-4 rounded-lg">
-                  <div className="flex justify-between items-center">
-                    <span className="text-lg font-semibold">Total General:</span>
-                    <span className="text-2xl font-bold text-blue-600">
-                      {formatearMoneda(fiestas.reduce((sum, f) => sum + f.total, 0))}
-                    </span>
-                  </div>
+              <div className="table-section">
+                <div className="table-header">
+                  <h3 className="table-title">
+                    Tarifas por Hora
+                  </h3>
                 </div>
-              </>
-            )}
+                <div className="table-content">
+                  <table className="reference-table">
+                    <thead>
+                      <tr className="table-row">
+                        <th className="table-header-item">
+                          Horas
+                        </th>
+                        <th className="table-header-item">
+                          Tarifa
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {PRECIOS_HORAS.map((rango, index) => (
+                        <tr key={index} className="table-row">
+                          <td className="table-data">
+                            {rango.min}-{rango.max}
+                          </td>
+                          <td className="table-data">
+                            {formatearMoneda(rango.precio)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-
-      <style>{`
-        @keyframes fade-in {
-          from { opacity: 0; transform: translateY(-10px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        .animate-fade-in { animation: fade-in 0.3s ease-out; }
-      `}</style>
     </div>
   );
 }
